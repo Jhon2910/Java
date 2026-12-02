@@ -1,212 +1,291 @@
-import java.io.File;
-import java.io.PrintWriter;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.LinkedList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
-import java.util.PriorityQueue;
-import java.util.Queue;
-import java.util.Scanner;
 
 public class Main {
 
-    static class Processo {
-        int id, chegada, duracao, restante, inicio = -1, fim = -1;
-        Processo(int id, int c, int d) {
-            this.id = id;
-            this.chegada = c;
-            this.duracao = d;
-            this.restante = d;
+    static List<Integer>[] grafo;
+    static List<Integer>[] reverso;
+    static boolean[] visitado;
+    static List<Integer> ordemFinalizacao;
+
+    // Primeira DFS: registra a ordem de finalizacao dos nos
+    static void dfs1(int atual) {
+        visitado[atual] = true;
+
+        for (int i = 0; i < grafo[atual].size(); i++) {
+            int vizinho = grafo[atual].get(i);
+            if (!visitado[vizinho]) {
+                dfs1(vizinho);
+            }
         }
+
+        ordemFinalizacao.add(atual);
     }
-    public static void main(String[] args) throws Exception {
-        File dir = args.length > 0 ? new File(args[0]) : new File(".");
-        for (int index = 1; index <= 10; index++) {
-            File arq = new File(dir, String.format("TESTE-%02d.txt", index));
-            if (!arq.exists()) {
-                arq = new File(String.format("TESTE-%02d.txt", index));
+
+    // Segunda DFS no grafo reverso: coleta os nos de um componente conexo
+    static void dfs2(int atual, List<Integer> componente) {
+        visitado[atual] = true;
+        componente.add(atual);
+
+        for (int i = 0; i < reverso[atual].size(); i++) {
+            int vizinho = reverso[atual].get(i);
+            if (!visitado[vizinho]) {
+                dfs2(vizinho, componente);
             }
-            if (!arq.exists()) {
-                continue;
-            }
-
-
-            Scanner sc = new Scanner(arq);
-            if (!sc.hasNextInt()) {
-                sc.close();
-                continue;
-            }
-            int quantum = sc.nextInt();
-            List<Processo> procs = new ArrayList<>();
-            int id = 0;
-            while (sc.hasNextInt()) {
-
-                procs.add(new Processo(id++, sc.nextInt(), sc.nextInt()));
-            }
-            sc.close();
-
-            procs.sort((a, b) -> a.chegada != b.chegada ? a.chegada - b.chegada : a.id - b.id);
-
-            File outArq = new File(arq.getParentFile(), String.format("TESTE-%02d-RESULTADO.txt", index));
-            PrintWriter out = new PrintWriter(outArq);
-            out.println(fifo(procs));
-            out.println(sjf(procs));
-            out.println(srt(procs));
-            out.println(rr(procs, quantum));
-            out.close();
         }
     }
 
-    static void reset(List<Processo> procs) {
-        for (int index = 0; index < procs.size(); index++) {
-            Processo p = procs.get(index);
-            p.restante = p.duracao;
-            p.inicio = -1;
-            p.fim = -1;
-        }
+    // Extrai o numero apos 'P' ou 'R' (ex.: "P12" -> 12)
+    static int extrairNumero(String rotulo) {
+        return Integer.parseInt(rotulo.substring(1));
     }
 
-    static String metricas(List<Processo> procs) {
-        double resp = 0, esp = 0, ret = 0;
-        for (int index = 0; index < procs.size(); index++) {
-            Processo p = procs.get(index);
-                resp += (p.inicio - p.chegada);
-                ret += (p.fim - p.chegada);
-                esp += (p.fim - p.chegada - p.duracao);
-        }
-
-        int length = procs.size();
-        return String.format(new Locale("pt", "BR"), "%.3f %.3f %.3f", resp / length, esp / length, ret / length);
+    // Adiciona aresta direcionada origem -> destino (e inversa em reverso)
+    static void adicionarAresta(int origem, int destino) {
+        grafo[origem].add(destino);
+        reverso[destino].add(origem);
     }
 
-    static String fifo(List<Processo> procs) {
-        reset(procs);
-        int tempo = 0;
-        for (int index = 0; index < procs.size(); index++) {
-            Processo p = procs.get(index);
-            if (tempo < p.chegada) {
-                tempo = p.chegada;
+    // Encontra o menor indice numerico de processo dentro de um componente
+    static int menorProcessoDoComponente(List<Integer> componente, int numProcessos) {
+        int menor = Integer.MAX_VALUE;
+
+        for (int i = 0; i < componente.size(); i++) {
+            int no = componente.get(i);
+            if (no < numProcessos) {
+                int idProcesso = no + 1;
+                if (idProcesso < menor) {
+                    menor = idProcesso;
+                }
             }
-            p.inicio = tempo;
-            tempo += p.duracao;
-            p.fim = tempo;
         }
-        return metricas(procs);
+
+        return menor;
     }
 
-    static String sjf(List<Processo> procs) {
-        reset(procs);
-        PriorityQueue<Processo> fila = new PriorityQueue<>((a, b) -> a.duracao != b.duracao ? a.duracao - b.duracao : a.chegada - b.chegada);
-        int tempo = 0, index = 0, length = procs.size(), concluidos = 0;
+    // Processa as linhas de um arquivo de entrada e retorna o texto de saida
+    @SuppressWarnings("unchecked")
+    static String resolverImpasses(List<String> linhas) throws Exception {
+        if (linhas.isEmpty()) {
+            throw new Exception("Arquivo de entrada vazio.");
+        }
 
-        while (concluidos < length) {
-            while (index < length && procs.get(index).chegada <= tempo) {
-                fila.add(procs.get(index++));
+        String[] cabecalho = linhas.get(0).split("\\s+");
+        if (cabecalho.length < 2) {
+            throw new Exception("Cabecalho invalido. Esperado: p r");
+        }
+
+        int p = Integer.parseInt(cabecalho[0]);
+        int r = Integer.parseInt(cabecalho[1]);
+
+        if (p < 1 || p > 1024 || r < 1 || r > 1024) {
+            throw new Exception("Valores de p e r devem estar entre 1 e 1024.");
+        }
+
+        int esperadoLinhas = 1 + (p * 2);
+        if (linhas.size() < esperadoLinhas) {
+            throw new Exception("Quantidade de linhas insuficiente para " + p + " processos.");
+        }
+
+        // Nos de 0 a p - 1 representam P1..Pp
+        // Nos de p a p + r - 1 representam R1..Rr
+        int totalNos = p + r;
+        grafo = (List<Integer>[]) new ArrayList[totalNos];
+        reverso = (List<Integer>[]) new ArrayList[totalNos];
+
+        for (int i = 0; i < totalNos; i++) {
+            grafo[i] = new ArrayList<>();
+            reverso[i] = new ArrayList<>();
+        }
+
+        for (int i = 0; i < p; i++) {
+            String[] linhaAlocados = linhas.get(1 + i * 2).split("\\s+");
+            String[] linhaRequisitados = linhas.get(2 + i * 2).split("\\s+");
+
+            String nomeProcAloc = linhaAlocados[0];
+            String nomeProcReq = linhaRequisitados[0];
+
+            if (!nomeProcAloc.startsWith("P") || !nomeProcReq.startsWith("P")) {
+                throw new Exception("Nome de processo invalido na dupla do processo " + (i + 1));
             }
-            if (fila.isEmpty()) {
-                tempo = procs.get(index).chegada;
-                while (index < length && procs.get(index).chegada <= tempo) {
-                    fila.add(procs.get(index++));
+
+            int idProcesso = extrairNumero(nomeProcAloc);
+            if (idProcesso < 1 || idProcesso > p || extrairNumero(nomeProcReq) != idProcesso) {
+                throw new Exception("Inconsistencia no numero do processo na dupla " + (i + 1));
+            }
+
+            int noProcesso = idProcesso - 1;
+
+            // Recurso alocado ao processo: aresta Recurso -> Processo
+            for (int j = 1; j < linhaAlocados.length; j++) {
+                String rotuloRecurso = linhaAlocados[j];
+                if (!rotuloRecurso.startsWith("R")) {
+                    throw new Exception("Recurso invalido: " + rotuloRecurso);
+                }
+
+                int idRecurso = extrairNumero(rotuloRecurso);
+                if (idRecurso < 1 || idRecurso > r) {
+                    throw new Exception("Numero de recurso fora do intervalo: " + rotuloRecurso);
+                }
+
+                int noRecurso = p + idRecurso - 1;
+                adicionarAresta(noRecurso, noProcesso);
+            }
+
+            // Recurso requisitado pelo processo: aresta Processo -> Recurso
+            for (int j = 1; j < linhaRequisitados.length; j++) {
+                String rotuloRecurso = linhaRequisitados[j];
+                if (!rotuloRecurso.startsWith("R")) {
+                    throw new Exception("Recurso invalido: " + rotuloRecurso);
+                }
+
+                int idRecurso = extrairNumero(rotuloRecurso);
+                if (idRecurso < 1 || idRecurso > r) {
+                    throw new Exception("Numero de recurso fora do intervalo: " + rotuloRecurso);
+                }
+
+                int noRecurso = p + idRecurso - 1;
+                adicionarAresta(noProcesso, noRecurso);
+            }
+        }
+
+        visitado = new boolean[totalNos];
+        ordemFinalizacao = new ArrayList<>();
+
+        for (int i = 0; i < totalNos; i++) {
+            if (!visitado[i]) {
+                dfs1(i);
+            }
+        }
+
+        for (int i = 0; i < totalNos; i++) {
+            visitado[i] = false;
+        }
+
+        List<List<Integer>> impasses = new ArrayList<>();
+
+        for (int i = ordemFinalizacao.size() - 1; i >= 0; i--) {
+            int noAtual = ordemFinalizacao.get(i);
+            if (!visitado[noAtual]) {
+                List<Integer> componente = new ArrayList<>();
+                dfs2(noAtual, componente);
+
+                // Ciclo/espera circular envolve mais de um no no componente
+                if (componente.size() > 1) {
+                    impasses.add(componente);
+                }
+            }
+        }
+
+        // Ordena cada impasse por menor processo para manter ordem previsivel
+        for (int i = 0; i < impasses.size() - 1; i++) {
+            for (int j = i + 1; j < impasses.size(); j++) {
+                int menorA = menorProcessoDoComponente(impasses.get(i), p);
+                int menorB = menorProcessoDoComponente(impasses.get(j), p);
+                if (menorA > menorB) {
+                    List<Integer> temp = impasses.get(i);
+                    impasses.set(i, impasses.get(j));
+                    impasses.set(j, temp);
+                }
+            }
+        }
+
+        StringBuilder saidaFinal = new StringBuilder();
+
+        for (int i = 0; i < impasses.size(); i++) {
+            List<Integer> componente = impasses.get(i);
+            List<Integer> idsProcessos = new ArrayList<>();
+            List<Integer> idsRecursos = new ArrayList<>();
+
+            for (int j = 0; j < componente.size(); j++) {
+                int no = componente.get(j);
+                if (no < p) {
+                    idsProcessos.add(no + 1);
+                } else {
+                    idsRecursos.add(no - p + 1);
                 }
             }
 
-            Processo p = fila.poll();
-            p.inicio = tempo;
-            tempo += p.duracao;
-            p.fim = tempo;
-            concluidos++;
-        }
-        return metricas(procs);
-    }
+            Collections.sort(idsProcessos);
+            Collections.sort(idsRecursos);
 
-    static String srt(List<Processo> procs) {
-        reset(procs);
+            List<String> tokensLinha = new ArrayList<>();
 
-        PriorityQueue<Processo> fila = new PriorityQueue<>((a, b) -> a.restante != b.restante ? a.restante - b.restante : a.chegada - b.chegada);
-        int tempo = 0, index = 0, length = procs.size(), concluidos = 0;
-        Processo atual = null;
-
-        while (concluidos < length) {
-            while (index < length && procs.get(index).chegada <= tempo) {
-                fila.add(procs.get(index++));
+            for (int j = 0; j < idsProcessos.size(); j++) {
+                tokensLinha.add("P" + idsProcessos.get(j));
             }
 
-            if (atual == null) {
-                if (fila.isEmpty()) {
-                    tempo = procs.get(index).chegada;
-                    while (index < length && procs.get(index).chegada <= tempo) {
-                        fila.add(procs.get(index++));
+            for (int j = 0; j < idsRecursos.size(); j++) {
+                tokensLinha.add("R" + idsRecursos.get(j));
+            }
+
+            if (saidaFinal.length() > 0) {
+                saidaFinal.append("\n");
+            }
+
+            for (int j = 0; j < tokensLinha.size(); j++) {
+                if (j > 0) {
+                    saidaFinal.append(" ");
+                }
+                saidaFinal.append(tokensLinha.get(j));
+            }
+        }
+
+        return saidaFinal.toString();
+    }
+
+    static Path definirPastaBase(String[] args) {
+        if (args.length > 0 && args[0] != null && !args[0].trim().isEmpty()) {
+            return Paths.get(args[0].trim());
+        }
+
+        Path pendrivePadrao = Paths.get("E:\\");
+        if (Files.exists(pendrivePadrao) && Files.isDirectory(pendrivePadrao)) {
+            return pendrivePadrao;
+        }
+
+        return Paths.get(".");
+    }
+
+    public static void main(String[] args) {
+        Path pastaBase = definirPastaBase(args);
+        System.out.println("Diretorio de trabalho: " + pastaBase.toAbsolutePath());
+
+        for (int idx = 1; idx <= 10; idx++) {
+            String sufixo = String.format("%02d", idx);
+            Path arquivoEntrada = pastaBase.resolve("TESTE-" + sufixo + ".txt");
+            Path arquivoSaida = pastaBase.resolve("TESTE-" + sufixo + "-RESULTADO.txt");
+
+            if (!Files.exists(arquivoEntrada)) {
+                System.out.println("Aviso: " + arquivoEntrada.getFileName() + " nao encontrado.");
+                continue;
+            }
+
+            try {
+                List<String> linhasBrutas = Files.readAllLines(arquivoEntrada, StandardCharsets.UTF_8);
+                List<String> linhasLimpas = new ArrayList<>();
+
+                for (int i = 0; i < linhasBrutas.size(); i++) {
+                    String linhaTrim = linhasBrutas.get(i).trim();
+                    if (!linhaTrim.isEmpty()) {
+                        linhasLimpas.add(linhaTrim);
                     }
                 }
-                atual = fila.poll();
-                if (atual.inicio == -1) {
-                    atual.inicio = tempo;
-                }
-            }
 
-            int prox = (index < length) ? procs.get(index).chegada : Integer.MAX_VALUE;
-            int exec = Math.min(atual.restante, prox - tempo);
-            tempo += exec;
-            atual.restante -= exec;
-
-            while (index < length && procs.get(index).chegada <= tempo) {
-                fila.add(procs.get(index++));
-            }
-
-            if (atual.restante == 0) {
-                atual.fim = tempo;
-                concluidos++;
-                atual = null;
-            } else if (!fila.isEmpty() && fila.peek().restante < atual.restante) {
-                fila.add(atual);
-                atual = fila.poll();
-                if (atual.inicio == -1) {
-                    atual.inicio = tempo;
-                }
+                String conteudoSaida = resolverImpasses(linhasLimpas);
+                Files.write(arquivoSaida, conteudoSaida.getBytes(StandardCharsets.UTF_8));
+                System.out.println("Gerado: " + arquivoSaida.getFileName());
+            } catch (IOException e) {
+                System.out.println("Erro de E/S em TESTE-" + sufixo + ": " + e.getMessage());
+            } catch (Exception e) {
+                System.out.println("Erro ao processar TESTE-" + sufixo + ": " + e.getMessage());
             }
         }
-        return metricas(procs);
-    }
-
-    static String rr(List<Processo> procs, int quantum) {
-        reset(procs);
-        Queue<Processo> fila = new LinkedList<>();
-        int tempo = 0, index = 0, length = procs.size(), concluidos = 0;
-
-        while (index < length && procs.get(index).chegada <= tempo) {
-            fila.add(procs.get(index++));
-        }
-
-        while (concluidos < length) {
-            if (fila.isEmpty()) {
-                tempo = procs.get(index).chegada;
-                while (index < length && procs.get(index).chegada <= tempo) {
-                    fila.add(procs.get(index++));
-                }
-            }
-
-            Processo p = fila.poll();
-            if (p.inicio == -1) {
-                p.inicio = tempo;
-            }
-            int exec = Math.min(quantum, p.restante);
-            p.restante -= exec;
-            int novoTempo = tempo + exec;
-            while (index < length && procs.get(index).chegada < novoTempo) {
-                fila.add(procs.get(index++));
-            }
-            if (p.restante > 0) {
-                fila.add(p);
-            } else {
-                p.fim = novoTempo;
-                concluidos++;
-            }
-            while (index < length && procs.get(index).chegada <= novoTempo) {
-                fila.add(procs.get(index++));
-            }
-
-            tempo = novoTempo;
-        }
-        return metricas(procs);
     }
 }
