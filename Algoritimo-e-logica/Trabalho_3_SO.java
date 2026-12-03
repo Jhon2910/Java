@@ -47,8 +47,12 @@ public class Trabalho_3_SO {
         ordem.clear();
 
         BufferedReader leitor = new BufferedReader(new FileReader(entrada));
-        int p = Integer.parseInt(leitor.readLine().trim().split("\\s+")[0]);
-        int r = Integer.parseInt(leitor.readLine().trim().split("\\s+")[0]);
+
+        String[] primeiraLinha = leitor.readLine().trim().split("\\s+");
+
+        int p = Integer.parseInt(primeiraLinha[0]);
+        int r = Integer.parseInt(primeiraLinha[1]);
+        
         int total = p + r;
         grafo = new ArrayList[total];
         reverso = new ArrayList[total];
