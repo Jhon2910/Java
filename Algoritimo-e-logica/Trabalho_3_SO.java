@@ -43,6 +43,9 @@ public class Trabalho_3_SO {
     }
 
     static void resolver(String entrada, String saida) throws Exception {
+
+        ordem.clear();
+
         BufferedReader leitor = new BufferedReader(new FileReader(entrada));
         int p = Integer.parseInt(leitor.readLine().trim().split("\\s+")[0]);
         int r = Integer.parseInt(leitor.readLine().trim().split("\\s+")[0]);
